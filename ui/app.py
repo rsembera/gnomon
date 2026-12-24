@@ -26,6 +26,7 @@ import time
 
 import objc
 from AppKit import (
+    NSAccessibilityButtonRole,
     NSApplication,
     NSApplicationActivationPolicyAccessory,
     NSApplicationDidChangeScreenParametersNotification,
@@ -71,8 +72,10 @@ from AppKit import (
     NSWindowStyleMaskBorderless,
     NSWindowStyleMaskNonactivatingPanel,
     NSWindowStyleMaskResizable,
+    NSWorkspace,
 )
 from Foundation import (
+    NSURL,
     NSDateFormatter,
     NSInsetRect,
     NSLocale,
@@ -538,6 +541,35 @@ class ClockView(NSView):
             digits.colorWithAlphaComponent_(alpha).setFill()
             path.fill()
 
+    # What VoiceOver gets. The digits are drawn, so without this the tile is
+    # an empty window to anyone who cannot see it.
+
+    def isAccessibilityElement(self):
+        return True
+
+    def accessibilityRole(self):
+        return NSAccessibilityButtonRole
+
+    def accessibilityLabel(self):
+        return "Gnomon"
+
+    def accessibilityValue(self):
+        return self._controller.spoken() if self._controller else self._text
+
+    def accessibilityHelp(self):
+        return "Session clock. Press to stop it flashing. Open its menu for everything else."
+
+    def accessibilityPerformPress(self):
+        return bool(self._controller and self._controller.acknowledge())
+
+    def accessibilityPerformShowMenu(self):
+        if self._controller is None:
+            return False
+        self._controller.build_menu().popUpMenuPositioningItem_atLocation_inView_(
+            None, (0, 0), self
+        )
+        return True
+
     def drawRect_(self, dirty):
         bounds = self.bounds()
         width, height = bounds.size.width, bounds.size.height
@@ -664,16 +696,30 @@ class Controller(NSObject):
         return [_rect(screen.frame()) for screen in NSScreen.screens()]
 
     @objc.python_method
-    def home_origin(self, size):
-        """Top centre of the built-in display if there is one (the screen
-        with a camera housing reports a top safe-area inset), otherwise of
-        the primary display."""
+    def screen_layout(self) -> list:
+        """Every screen's full and visible frame, in the shape the state file
+        gives them back (lists, not tuples)."""
+        return [
+            [list(_rect(screen.frame())), list(_rect(screen.visibleFrame()))]
+            for screen in NSScreen.screens()
+        ]
+
+    @objc.python_method
+    def home_screen(self):
+        """The built-in display if there is one (the screen with a camera
+        housing reports a top safe-area inset), otherwise the primary one."""
         screens = list(NSScreen.screens())
         home = screens[0] if screens else NSScreen.mainScreen()
         for screen in screens:
             if screen.safeAreaInsets().top > 0:
                 home = screen
                 break
+        return home
+
+    @objc.python_method
+    def home_origin(self, size):
+        """Top centre of the home screen."""
+        home = self.home_screen()
         return clockface.top_centre_origin(
             _rect(home.frame()), _rect(home.visibleFrame()), size
         )
@@ -683,14 +729,30 @@ class Controller(NSObject):
         saved = self._state
         if not NSScreen.screens():
             # No display at all (lid closed at login, a monitor not yet
-            # awake). Open anywhere; screensChanged_ brings the tile home
-            # when a screen turns up.
+            # awake). Open anywhere; screensChanged_ puts the tile where it
+            # belongs when a screen turns up.
             self._homeless = True
             return (saved.x or 0.0, saved.y or 0.0, size[0], size[1])
+        frame = screen = None
         if saved.x is not None and saved.y is not None:
             frame = (saved.x, saved.y, size[0], size[1])
-            if clockface.is_reachable(frame, self.screen_rects()):
-                return frame
+            for candidate in NSScreen.screens():
+                if clockface.is_reachable(frame, [_rect(candidate.frame())]):
+                    screen = candidate
+                    break
+        rearranged = saved.screens is not None and saved.screens != self.screen_layout()
+        if saved.anchor is not None and rearranged:
+            # Parked with "Move To" when Gnomon last quit, and the screens (or
+            # the Dock) have changed since, so the saved coordinates are no
+            # longer the parking spot. They only say on which screen it was.
+            # With the screens unchanged the coordinates are right as they are.
+            screen = screen or self.home_screen()
+            x, y = clockface.anchored_origin(
+                _rect(screen.frame()), _rect(screen.visibleFrame()), size, saved.anchor
+            )
+            return (x, y, size[0], size[1])
+        if screen is not None:
+            return frame
         x, y = self.home_origin(size)
         return (x, y, size[0], size[1])
 
@@ -724,6 +786,22 @@ class Controller(NSObject):
         if (text, lit, armed) != (view._text, view._flash, view._armed):
             view._text, view._flash, view._armed = text, lit, armed
             view.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def spoken(self, now: float | None = None) -> str:
+        """The face in words, for VoiceOver: the time without its seconds,
+        and the session alert if there is one."""
+        now = time.time() if now is None else now
+        local = time.localtime(now)
+        text = clockface.format_time(local.tm_hour, local.tm_min, 0, self.uses_24h())
+        text = text.rsplit(":", 1)[0]
+        if self._alarm is None:
+            return text
+        if now >= self._alarm.end:
+            return f"{text}, session over"
+        summary = alarm.describe(self._alarm, now, self.uses_24h())
+        soon = ", nearly over" if alarm.flashing(self._alarm, now) else ""
+        return f"{text}, session ends at {summary}{soon}"
 
     @objc.python_method
     def schedule_tick(self):
@@ -772,6 +850,16 @@ class Controller(NSObject):
         return clockface.anchored_origin(
             _rect(screen.frame()), _rect(screen.visibleFrame()), size, anchor
         )
+
+    @objc.python_method
+    def form_place(self):
+        """(tile, visible part of its screen), for opening a form beside the
+        tile; None with no screen to open it on."""
+        screens = NSScreen.screens()
+        screen = self._panel.screen() or (screens[0] if screens else None)
+        if screen is None:
+            return None
+        return (_rect(self._panel.frame()), _rect(screen.visibleFrame()))
 
     @objc.python_method
     def current_anchor(self) -> str | None:
@@ -857,7 +945,9 @@ class Controller(NSObject):
         anchor = self._state.anchor
         if self._homeless:
             self._homeless = False
-            self.go_home()
+            size = _rect(self._panel.frame())[2:]
+            self._panel.setFrameOrigin_(self.initial_frame(size)[:2])
+            self.save_soon()
         elif anchor is not None:
             size = _rect(self._panel.frame())[2:]
             self._panel.setFrameOrigin_(self.anchored_origin(anchor, size))
@@ -917,20 +1007,28 @@ class Controller(NSObject):
         # in the wrong half of the day.
         literal = system_uses_24h()
         note = {}
-        while True:
-            answer = alert_form.ask(end, warn, armed=self._alarm is not None, **note)
-            if answer is None:
-                return
-            if answer[0] == alert_form.OFF:
-                self.clear_alarm()
-                return
-            _, hour, minute, warn = answer
-            if not alarm.just_passed(hour, minute, time.time(), literal):
-                self.set_alarm(hour, minute, warn, literal=literal)
-                return
-            # 2:50 typed at 2:51. Armed, it would mean the small hours of
-            # tomorrow; ask again instead, saying why.
-            note = {"note": "That time has just gone by. Choose a later one."}
+        # Noted once, before the first form: by a second one it is too late
+        # to ask (alert_form.run_in_front).
+        previous = alert_form.app_in_front()
+        try:
+            while True:
+                answer = alert_form.ask(
+                    end, warn, armed=self._alarm is not None, near=self.form_place(), **note
+                )
+                if answer is None:
+                    return
+                if answer[0] == alert_form.OFF:
+                    self.clear_alarm()
+                    return
+                _, hour, minute, warn = answer
+                if not alarm.just_passed(hour, minute, time.time(), literal):
+                    self.set_alarm(hour, minute, warn, literal=literal)
+                    return
+                # 2:50 typed at 2:51. Armed, it would mean the small hours of
+                # tomorrow; ask again instead, saying why.
+                note = {"note": "That time has just gone by. Choose a later one."}
+        finally:
+            alert_form.hand_back_to(previous)
 
     def turnOffAlert_(self, sender):
         self.clear_alarm()
@@ -995,6 +1093,7 @@ class Controller(NSObject):
         menu.addItem_(NSMenuItem.separatorItem())
         if login.available():
             add(menu, "Open at Login", "toggleLogin:", checked=login.is_on())
+        add(menu, "Check for Updates\u2026", "checkForUpdates:")
         add(menu, f"About {APP_NAME}", "aboutGnomon:")
         add(menu, f"Quit {APP_NAME}", "terminate:", target=NSApplication.sharedApplication())
         return menu
@@ -1050,7 +1149,10 @@ class Controller(NSObject):
         if self._panel is None:
             return
         x, y, _width, height = _rect(self._panel.frame())
-        self._state.x, self._state.y, self._state.height = x, y, height
+        self._state.height = height
+        if not self._homeless:  # no screen yet: keep the spot it is waiting for
+            self._state.x, self._state.y = x, y
+            self._state.screens = self.screen_layout() or self._state.screens
         self._state.alarm_end = self._alarm.end if self._alarm else None
         self._state.alarm_warn_acked = bool(self._alarm and self._alarm.warn_acked)
         try:
@@ -1074,7 +1176,10 @@ class Controller(NSObject):
     # ------------------------------------------------------------------
 
     def aboutGnomon_(self, sender):
-        about.show_about()
+        about.show_about(near=self.form_place())
+
+    def checkForUpdates_(self, sender):
+        NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(about.update_url()))
 
     def toggleLogin_(self, sender):
         login.toggle()
@@ -1085,7 +1190,7 @@ class Controller(NSObject):
         # reappears at every launch.
         self._state.welcomed = True
         self.save_now()
-        about.show_welcome()
+        about.show_welcome(near=self.form_place())
 
     def applicationDidFinishLaunching_(self, notification):
         allow_background_cursor()  # so the edges can show resize arrows

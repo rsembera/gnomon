@@ -420,7 +420,7 @@ class TestMenu:
         assert titles == [
             "Session Alert\u2026", "",
             "24-Hour Time", "Colours", "Font", "Size", "Move To", "",
-            "About Gnomon", "Quit Gnomon",
+            "Check for Updates\u2026", "About Gnomon", "Quit Gnomon",
         ]
         colours = menu.itemWithTitle_("Colours").submenu()
         assert [colours.itemAtIndex_(i).title() for i in range(colours.numberOfItems())] == [
@@ -692,7 +692,7 @@ class TestSessionAlert:
         c = controller()
         c._alarm = alarm_now
         seen = {}
-        monkeypatch.setattr(alert_form, "ask", lambda end, warn, armed: seen.update(end=end) or None)
+        monkeypatch.setattr(alert_form, "ask", lambda end, warn, armed, near: seen.update(end=end) or None)
         c.sessionAlert_(None)
         return seen["end"]
 
@@ -1012,7 +1012,7 @@ class TestFirstLaunchAndAbout:
         from ui import about
 
         shown = []
-        monkeypatch.setattr(about, "show_welcome", lambda: shown.append(state.load().welcomed))
+        monkeypatch.setattr(about, "show_welcome", lambda near: shown.append(state.load().welcomed))
         c = controller()
         assert c._state.welcomed is False
         c.showWelcome_(None)
@@ -1020,16 +1020,15 @@ class TestFirstLaunchAndAbout:
         assert shown == [True]
         assert controller()._state.welcomed is True
 
-    def test_about_panel_names_the_version_and_the_licence(self, controller):
+    def test_about_box_names_the_version_and_the_licence(self, controller):
         from core import __version__
         from ui import about
 
         controller()
-        options = about.about_options()
-        assert options["ApplicationName"] == "Gnomon"
-        assert options["ApplicationVersion"] == __version__
-        assert "Richard Sembera" in options["Copyright"]
-        assert "Affero General Public License" in options["Credits"].string()
+        alert = about.build_about()
+        assert alert.messageText() == f"Gnomon {__version__}"
+        assert "Richard Sembera" in alert.informativeText()
+        assert "Affero General Public License" in alert.informativeText()
 
 
 class TestEdgeResizing:
@@ -1143,7 +1142,7 @@ class TestSlipsAndStrays:
         gone = time.localtime(time.time() - 90)
         notes = []
 
-        def ask(end, warn, armed, note=None):
+        def ask(end, warn, armed, near, note=None):
             notes.append(note)
             return (alert_form.SET, gone.tm_hour, gone.tm_min, 5) if len(notes) == 1 else None
 
@@ -1197,3 +1196,99 @@ class TestSlipsAndStrays:
         assert c.applicationShouldHandleReopen_hasVisibleWindows_(None, False) is False
         assert frame_of(c) == home and c.current_anchor() == "top-centre"
         c._panel.orderOut_(None)
+
+
+class TestDecemberReview:
+    def test_a_parked_tile_is_parked_again_at_launch_if_the_screens_changed(self, controller):
+        c = controller()
+        c.move_to("bottom-right")
+        spot = frame_of(c)[:2]
+        for x, y in ((300.0, 300.0), (9000.0, 9000.0)):   # moved spot; vanished monitor
+            saved = c._state
+            saved.x, saved.y, saved.anchor = x, y, "bottom-right"
+            saved.screens = [[[0.0, 0.0, 800.0, 600.0], [0.0, 0.0, 800.0, 575.0]]]
+            state.save(saved)
+            again = controller()
+            assert frame_of(again)[:2] == spot
+            assert again.current_anchor() == "bottom-right"
+
+    def test_a_parked_tile_reopens_in_place_when_nothing_changed(self, controller):
+        c = controller()
+        c.move_to("top-left")
+        c.save_now()
+        assert state.load().screens == c.screen_layout()   # survives the file unchanged
+        assert frame_of(controller()) == frame_of(c)
+
+    def test_launched_with_no_screen_the_saved_spot_is_kept_and_used(self, controller, monkeypatch):
+        import ui.app
+
+        state.save(state.State(x=300.0, y=310.0))
+
+        class NoScreens:
+            @staticmethod
+            def screens():
+                return []
+
+        real = ui.app.NSScreen
+        monkeypatch.setattr(ui.app, "NSScreen", NoScreens)
+        c = controller()
+        c._panel.setFrameOrigin_((10, 10))   # macOS puts it wherever it likes
+        c.save_now()
+        assert (state.load().x, state.load().y) == (300.0, 310.0)
+        monkeypatch.setattr(ui.app, "NSScreen", real)
+        c.screensChanged_(None)
+        assert frame_of(c)[:2] == (300.0, 310.0)
+
+    def test_focus_goes_back_once_to_the_app_in_front_before_the_first_form(
+        self, controller, monkeypatch
+    ):
+        from ui import alert_form
+
+        c = controller()
+        gone = time.localtime(time.time() - 90)
+        log = []
+
+        def ask(end, warn, armed, near, note=None):
+            log.append("form")
+            return (alert_form.SET, gone.tm_hour, gone.tm_min, 5) if len(log) == 2 else None
+
+        monkeypatch.setattr(alert_form, "app_in_front", lambda: log.append("who") or "Meet")
+        monkeypatch.setattr(alert_form, "hand_back_to", lambda app: log.append(app))
+        monkeypatch.setattr(alert_form, "ask", ask)
+        c.sessionAlert_(None)
+        assert log == ["who", "form", "form", "Meet"]
+
+    def test_forms_open_beside_the_tile_wherever_it_is(self, controller):
+        c = controller()
+        for anchor, _label in clockface.ANCHORS:
+            c.move_to(anchor)
+            tile, visible = c.form_place()
+            assert tile == frame_of(c)
+            x, y = clockface.beside_origin(tile, visible, (324, 312))
+            assert visible[0] <= x and x + 324 <= visible[0] + visible[2]
+            assert visible[1] <= y and y + 312 <= visible[1] + visible[3]
+            assert y + 312 <= tile[1] or y >= tile[1] + tile[3]   # not over the clock
+
+    def test_check_for_updates_tells_the_page_which_version_this_is(self, controller):
+        from core import __version__
+        from ui import about
+
+        item = controller().build_menu().itemWithTitle_("Check for Updates\u2026")
+        assert item.action() == "checkForUpdates:"
+        # After a #, so that it stays in the browser.
+        assert about.update_url() == f"{about.UPDATE_PAGE}#have={__version__}"
+
+    def test_voiceover_can_read_and_answer_the_clock(self, controller):
+        c = controller()
+        c._state.twenty_four = False
+        view = c._view
+        assert view.isAccessibilityElement() and view.accessibilityLabel() == "Gnomon"
+        assert c.spoken(NOW) == "2:00"
+        c.set_alarm(14, 50, 5, now=NOW)
+        assert c.spoken(NOW) == "2:00, session ends at 2:50 p.m., 5 min warning"
+        assert c.spoken(NOW + 46 * 60).endswith("5 min warning, nearly over")
+        assert c.spoken(NOW + 51 * 60) == "2:51, session over"
+        c._alarm = alarm.Alarm(end=time.time() - 5)
+        assert view.accessibilityValue().endswith("session over")
+        assert view.accessibilityPerformPress() is True and c._alarm is None
+        assert view.accessibilityPerformPress() is False

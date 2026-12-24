@@ -32,6 +32,9 @@ class State:
     # can keep it parked there. Only trusted while the tile is still at
     # that spot; dragging it away is how the anchor lapses.
     anchor: str | None = None
+    # The screens as they were when the above was saved (each one's full and
+    # visible frame). If they differ at launch, a parked tile is parked afresh.
+    screens: list | None = None
     scheme: str = schemes.DEFAULT
     font: str = fonts.DEFAULT
     # None follows the macOS 12/24-hour setting; True/False is an explicit
@@ -84,6 +87,8 @@ def load(path: Path | None = None) -> State:
         state.height = clamp_height(height)
     if is_anchor(raw.get("anchor")):
         state.anchor = raw["anchor"]
+    if isinstance(raw.get("screens"), list):
+        state.screens = raw["screens"]  # only ever compared, never used as numbers
     scheme = schemes.resolve(raw.get("scheme"))  # follows 1.1.0's retired names
     if scheme is not None:
         state.scheme = scheme

@@ -30,7 +30,7 @@ from AppKit import (
 )
 from Foundation import NSDate, NSMakeRect
 
-from core import alarm
+from core import alarm, clockface
 
 WARN_TITLES = ["No warning", "1 minute before"] + [
     f"{minutes} minutes before" for minutes in range(2, alarm.MAX_WARN_MINUTES + 1)
@@ -104,7 +104,22 @@ def build_alert(end: float, warn_minutes: int, armed: bool, note: str | None = N
     return alert, picker, popup
 
 
-def run_in_front(alert):
+def app_in_front():
+    """The app the person is working in (Meet, in practice), or None if that
+    is Gnomon itself."""
+    front = NSWorkspace.sharedWorkspace().frontmostApplication()
+    if front is None or front.processIdentifier() == os.getpid():
+        return None
+    return front
+
+
+def hand_back_to(app) -> None:
+    """Return keyboard focus to `app`, as given by app_in_front()."""
+    if app is not None:
+        app.activateWithOptions_(0)
+
+
+def run_in_front(alert, hand_back: bool = True, near=None):
     """Run `alert` as the frontmost thing on screen and return its answer.
 
     Gnomon is normally never the active app, so it has to step forward to be
@@ -112,6 +127,15 @@ def run_in_front(alert):
     was in front before (Meet, in practice) is brought back. The alert gets
     the tile's own reach, so it also appears over a full-screen call instead
     of on some other Space.
+
+    `hand_back=False` leaves the stepping back to the caller. The session
+    alert needs that, because its form can come up twice in a row: macOS
+    changes the front app a moment AFTER it is asked to, so the second form
+    would find Gnomon still in front, and Meet would never be given back.
+
+    `near` is (the tile's frame, the visible frame of its screen): the alert
+    opens beside the tile. Left to itself it opens in the middle of the
+    screen, which in a full-screen call is the client's face.
     """
     window = alert.window()
     window.setLevel_(NSStatusWindowLevel)
@@ -120,25 +144,32 @@ def run_in_front(alert):
         | NSWindowCollectionBehaviorFullScreenAuxiliary
     )
     app = NSApplication.sharedApplication()
-    previous = NSWorkspace.sharedWorkspace().frontmostApplication()
+    previous = app_in_front() if hand_back else None
     app.activateIgnoringOtherApps_(True)
+    if near is not None:
+        # runModal centres a window that is not on screen yet and leaves one
+        # that is where it stands, so it is placed and shown first.
+        alert.layout()
+        size = window.frame().size
+        window.setFrameOrigin_(clockface.beside_origin(*near, (size.width, size.height)))
+        window.orderFrontRegardless()
     try:
         return alert.runModal()
     finally:
-        if previous is not None and previous.processIdentifier() != os.getpid():
-            previous.activateWithOptions_(0)
+        hand_back_to(previous)
 
 
-def ask(end: float, warn_minutes: int, armed: bool, note: str | None = None):
+def ask(end: float, warn_minutes: int, armed: bool, note: str | None = None, near=None):
     """Show the form and wait for an answer.
 
     Returns (SET, hour, minute, warn_minutes), (OFF,) or None for Cancel.
     The clock keeps ticking behind it: its timer runs in the common run-loop
-    modes, which include the modal one.
+    modes, which include the modal one. Focus is NOT handed back here; the
+    caller does that once it has its answer (see run_in_front).
     """
     alert, picker, popup = build_alert(end, warn_minutes, armed, note)
 
-    response = run_in_front(alert)
+    response = run_in_front(alert, hand_back=False, near=near)
     if response == NSAlertFirstButtonReturn:
         return (SET, *read_form(picker, popup))
     if armed and response == NSAlertThirdButtonReturn:

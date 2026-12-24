@@ -26,8 +26,10 @@ DEFAULT_WARN_MINUTES = 5
 # After that the form offers whatever minute was last used.
 DEFAULT_END_MINUTE = 50
 
-# The form never proposes an end time closer than this.
-MIN_LEAD = 5 * 60.0
+# The form never proposes an end time closer than this. Alerts are
+# usually set in the minutes BEFORE a session: at 12:50, for one that runs from
+# 1:00 to 2:00, the end to offer is 2:00 and not 1:00.
+MIN_LEAD = 20 * 60.0
 
 # An end-of-session flash nobody clicks gives up after this long, so a clock
 # left running after the last session is not still flashing in the morning.
@@ -187,7 +189,9 @@ def describe(alarm: Alarm, now: float, twenty_four: bool) -> str:
     else:
         half = "a.m." if end.hour < 12 else "p.m."
         when = f"{end.hour % 12 or 12}:{end.minute:02d} {half}"
-    if end.date() != datetime.fromtimestamp(now).date():
+    # Later than today, not merely "not today": a session that ended at 11:55
+    # is still flashing at 12:01, and that end was yesterday.
+    if end.date() > datetime.fromtimestamp(now).date():
         when += " tomorrow"
     warning = f"{alarm.warn_minutes} min warning" if alarm.warn_minutes else "no warning"
     return f"{when}, {warning}"

@@ -65,6 +65,12 @@ class TestEndTime:
         # 14:47: offering 14:50 would be useless; offer 15:50.
         assert hm(alarm.default_end(50, NOW + 47 * 60)) == (15, 50, 0)
 
+    def test_set_up_just_before_a_session_offers_its_end_not_its_start(self):
+        # Sessions on the hour: at 14:50, for 15:00 to 16:00, offer 16:00.
+        assert hm(alarm.default_end(0, NOW + 50 * 60)) == (16, 0, 0)
+        # Fifty-minute hours: at 14:40, for 15:00 to 15:50, offer 15:50.
+        assert hm(alarm.default_end(50, NOW + 40 * 60)) == (15, 50, 0)
+
     def test_default_follows_the_minute_last_used(self):
         assert hm(alarm.default_end(20, NOW)) == (14, 20, 0)
         assert hm(alarm.default_end(0, NOW)) == (15, 0, 0)
@@ -168,6 +174,10 @@ class TestDescribe:
     def test_24_hour_times_stay_bare(self):
         a = alarm.arm(alarm.next_occurrence(2, 50, NOW), 5, NOW)
         assert alarm.describe(a, NOW, True) == "02:50 tomorrow, 5 min warning"
+
+    def test_a_session_that_ended_before_midnight_is_not_tomorrow(self):
+        end = alarm.next_occurrence(23, 55, NOW)
+        assert alarm.describe(alarm.Alarm(end), end + 6 * 60, False) == "11:55 p.m., 5 min warning"
 
     def test_tomorrow_is_said_out_loud(self):
         # A mistyped (already past) end time arms for tomorrow; the menu says so.

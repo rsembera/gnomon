@@ -1,10 +1,11 @@
 """Generate Gnomon's app icon (assets/icon.icns).
 
 The mark: a sundial's gnomon — the ink triangle — standing on its dial
-line, with the stretch of line its shadow falls on drawn in Daybook's
-accent blue. The shadow is the only colour because the shadow is the part
+line under an arc of hour marks, with the stretch of line its shadow falls
+on drawn in Daybook's accent blue. The shadow is the only colour because the shadow is the part
 that tells the time. Tile is the portfolio's paper; border is its hairline
-rule (same construction as Palestra's barbell).
+rule (same construction as Palestra's barbell). At 32 pixels and under the
+marks are fewer and everything is thicker, or it would blur.
 
 Drawn with AppKit, which the app already depends on, so there is nothing
 extra to install. `iconutil` (ships with macOS) packs the .icns.
@@ -12,6 +13,7 @@ extra to install. `iconutil` (ships with macOS) packs the .icns.
 Usage:  ./venv/bin/python scripts/make_icon.py
 """
 
+import math
 import subprocess
 import sys
 import tempfile
@@ -45,7 +47,7 @@ INK = srgb("#1D1B17")     # --ink
 ACCENT = srgb("#24549A")  # --accent
 
 
-def draw_mark() -> None:
+def draw_mark(small: bool = False) -> None:
     """The whole icon, on the 1024 grid."""
     # Tile: Apple's icon grid (824pt square, inset 100) with its corner radius.
     tile = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
@@ -57,24 +59,38 @@ def draw_mark() -> None:
     tile.setLineWidth_(6)
     tile.stroke()
 
-    def bar(x, width, colour):
-        colour.setFill()
-        NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-            NSMakeRect(x, 322, width, 36), 18, 18
-        ).fill()
+    def line(start, end, width, colour):
+        path = NSBezierPath.bezierPath()
+        path.moveToPoint_(start)
+        path.lineToPoint_(end)
+        path.setLineWidth_(width)
+        path.setLineCapStyle_(1)  # round
+        colour.setStroke()
+        path.stroke()
 
-    bar(236, 430, INK)        # dial line under the gnomon
-    bar(630, 158, ACCENT)     # ... and where the shadow falls
+    weight = 60 if small else 36
+    line((560, 340), (800, 340), weight, ACCENT)  # where the shadow falls
+    line((224, 340), (572, 340), weight, INK)     # dial line under the gnomon
+
+    # Hour marks, on an arc slightly taller than it is wide.
+    inner, outer = (268, 316) if small else (262, 318)
+    for degrees in (28, 90, 152) if small else (25, 57.5, 90, 122.5, 155):
+        across, up = math.cos(math.radians(degrees)), math.sin(math.radians(degrees)) * 1.12
+        line(
+            (512 + inner * across, 356 + inner * up),
+            (512 + outer * across, 356 + outer * up),
+            56 if small else 30, INK,
+        )
 
     gnomon = NSBezierPath.bezierPath()
-    gnomon.moveToPoint_((312, 340))
-    gnomon.lineToPoint_((648, 340))
-    gnomon.lineToPoint_((648, 706))
+    gnomon.moveToPoint_((332, 334))
+    gnomon.lineToPoint_((584, 334))
+    gnomon.lineToPoint_((584, 588))
     gnomon.closePath()
     gnomon.setLineJoinStyle_(1)  # round joins soften the sharp toe
     INK.setFill()
     INK.setStroke()
-    gnomon.setLineWidth_(20)
+    gnomon.setLineWidth_(24)
     gnomon.fill()
     gnomon.stroke()
 
@@ -89,7 +105,7 @@ def render(pixels: int) -> bytes:
     scale = NSAffineTransform.transform()
     scale.scaleBy_(pixels / GRID)
     scale.concat()
-    draw_mark()
+    draw_mark(small=pixels <= 32)
     NSGraphicsContext.restoreGraphicsState()
     return bytes(rep.representationUsingType_properties_(NSBitmapImageFileTypePNG, None))
 

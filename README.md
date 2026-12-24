@@ -14,7 +14,7 @@ including into the menu bar beside the notch.
 
 Requires a Mac with Apple Silicon (M1 or later) and macOS 12 or newer.
 
-1. Download `Gnomon-1.5.4.dmg` from the
+1. Download `Gnomon-1.5.5.dmg` from the
    [Releases page](https://github.com/rsembera/gnomon/releases).
 2. Open it and drag Gnomon to Applications.
 3. Open Gnomon. The clock appears at the top centre of the screen, under the
@@ -24,8 +24,8 @@ Requires a Mac with Apple Silicon (M1 or later) and macOS 12 or newer.
 The app is signed and notarized by Apple, so it opens without a security
 warning. It makes no network connections and collects nothing.
 
-SHA-256 of `Gnomon-1.5.4.dmg`:
-`c5da13a61cb9759cc4cf5a196da03efeec279e63b6721539df0ab6ba8faf2499`
+SHA-256 of `Gnomon-1.5.5.dmg`:
+`40293e6f238ec49c11e6b7c600cfe49da9862c3e0b55b7f436e7221939e21c22`
 
 ## Using it
 
@@ -35,11 +35,15 @@ SHA-256 of `Gnomon-1.5.4.dmg`:
   is locked, so the whole clock scales; 20 to 240 points tall.
 - **Menu:** right-click (or two-finger click) the tile — Session Alert,
   24-Hour Time, Colours, Font, Size (Small / Medium / Large), Move To,
-  Open at Login, About Gnomon, Quit Gnomon.
+  Open at Login, Check for Updates, About Gnomon, Quit Gnomon.
 - **Open at Login:** tick it and Gnomon starts whenever you log in. It adds
   Gnomon to System Settings > General > Login Items, and can be undone from
   either place. macOS 13 and newer; on macOS 12, add Gnomon to System
   Preferences > Users & Groups > Login Items by hand.
+- **Check for Updates…** opens Gnomon's web page in your browser, which says
+  whether there is a newer version. Gnomon itself never goes online.
+- **VoiceOver** reads the time and any session alert, can stop the flashing,
+  and can open the menu.
 - **Colours:** three dark (White, Green or Amber digits on black) and three
   light (Black, Blue or Red digits on a pale tile).
 - **Font:** Standard, Serif, Mono, DIN, Typewriter, LED. The tile keeps its
@@ -47,7 +51,8 @@ SHA-256 of `Gnomon-1.5.4.dmg`:
 - **Move To:** Top Centre, Top Right, Bottom Right, Bottom Centre, Bottom
   Left, Top Left, on whichever screen the tile is on. A tile parked this way
   stays parked when it is resized, and when a monitor is plugged in or
-  unplugged or the resolution changes; dragging it anywhere else lets go.
+  unplugged or the resolution changes, even while Gnomon is closed; dragging
+  it anywhere else lets go.
 - **Quit:** from that menu. There is no Dock icon and no menu bar; the tile
   is the whole interface. The first time it runs, Gnomon says so.
 
@@ -150,10 +155,21 @@ WebKit process is a lot of machinery to keep running through a session for
 eight glyphs. PyObjC is the only dependency.
 
 **It never takes focus.** The tile is a non-activating panel that refuses to
-become the key window, so dragging it, clicking it or opening its menu leaves
-keyboard focus in Meet. The one exception is the session-alert form, which
-has to be typed into: it takes focus while it is open and hands it back to
-whatever was in front when it closes.
+become the key window, so dragging it, clicking it, or opening its menu
+leaves keyboard focus in Meet. The exceptions are the session-alert form,
+which has to be typed into, and the About box and first-launch hint: each
+takes focus while it is open and hands it back to whatever was in front when
+it closes.
+
+**Its forms open beside it.** An alert opens in the middle of the screen by
+default, which in a full-screen call is the client's face. Gnomon's open just
+below the tile, or above it near the bottom of the screen, so the eyes stay by
+the camera.
+
+**The browser checks for updates, not Gnomon.** The menu item opens the web
+page with the version in use after a `#`, and the page compares it with the
+latest release on GitHub. What follows a `#` stays in the browser. So the
+promise that Gnomon makes no network connections holds without exceptions.
 
 **Above everything, on every Space.** Status window level (above normal
 windows and the menu bar), joined to all Spaces and flagged as a full-screen
@@ -239,8 +255,8 @@ out loud.
 ## Data
 
 One file: `~/Library/Application Support/Gnomon/state.json` (position, size,
-Move To place, colour scheme, typeface, hour mode, the alert that is set, the
-last-used warning and end minute, and whether the first-launch hint has been
+Move To place, the arrangement of screens, colour scheme, typeface, hour mode,
+the alert that is set, the last-used warning and end minute, and whether the first-launch hint has been
 shown). Written atomically, a moment after the tile stops moving and again on
 quit. Delete it to reset everything. `GNOMON_DATA_DIR` overrides the folder.
 
@@ -259,7 +275,7 @@ gnomon/
   ui/
     app.py               # The panel, the view that draws it, the menu, the timer
     alert_form.py        # The session-alert form (the only place that takes typing)
-    about.py             # First-launch hint and the About panel
+    about.py             # First-launch hint and the About box
   scripts/
     make_icon.py         # Draws assets/icon.icns with AppKit + iconutil
     make_dmg_background.py  # Draws packaging/dmg_background.tiff

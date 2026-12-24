@@ -246,3 +246,25 @@ class TestEdgeResize:
     def test_no_movement_changes_nothing(self):
         for edge in clockface.EDGES:
             assert self.drag(edge) == self.FRAME, edge
+
+
+class TestBesideTheTile:
+    SCREEN = (0.0, 56.0, 1470.0, 867.0)
+    FORM = (324.0, 312.0)
+
+    def test_below_the_tile_and_centred_on_it(self):
+        tile = (663.0, 877.0, 144.0, 40.0)
+        assert clockface.beside_origin(tile, self.SCREEN, self.FORM) == (573, 555)
+
+    def test_above_it_where_there_is_no_room_below(self):
+        tile = (663.0, 62.0, 144.0, 40.0)
+        assert clockface.beside_origin(tile, self.SCREEN, self.FORM) == (573, 112)
+
+    def test_kept_on_the_screen_in_a_corner_and_in_the_menu_bar(self):
+        assert clockface.beside_origin((1320, 877, 144, 40), self.SCREEN, self.FORM)[0] == 1146
+        assert clockface.beside_origin((6, 877, 144, 40), self.SCREEN, self.FORM)[0] == 0
+        assert clockface.beside_origin((900, 926, 100, 28), self.SCREEN, self.FORM)[1] == 604
+
+    def test_on_a_second_screen_to_the_left(self):
+        x, y = clockface.beside_origin((-900, 400, 144, 40), (-1920, 0, 1920, 1055), self.FORM)
+        assert (x, y) == (-990, 78)

@@ -142,6 +142,25 @@ def top_centre_origin(screen: Rect, visible: Rect, size: Size) -> tuple[float, f
     return anchored_origin(screen, visible, size, "top-centre")
 
 
+# Gap between the tile and a form opened beside it.
+FORM_GAP = 10.0
+
+
+def beside_origin(tile: Rect, visible: Rect, size: Size) -> tuple[float, float]:
+    """Where to open a form of `size` next to the tile: just below it, or
+    above it where there is no room below, and always wholly on the screen."""
+    x, y, width, height = tile
+    vx, vy, vw, vh = visible
+    form_width, form_height = size
+    left = x + (width - form_width) / 2.0
+    left = max(vx, min(left, vx + vw - form_width))
+    below = y - FORM_GAP - form_height
+    above = y + height + FORM_GAP
+    bottom = above if below < vy and above + form_height <= vy + vh else below
+    bottom = max(vy, min(bottom, vy + vh - form_height))
+    return (round(left), round(bottom))
+
+
 def is_reachable(frame: Rect, screens: list[Rect], margin: float = GRAB_MARGIN) -> bool:
     """True if enough of the tile is on some screen to grab it.
 
